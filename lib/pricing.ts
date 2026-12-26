@@ -275,6 +275,13 @@ export interface Quote {
   costs: UnitCosts;
   /** False when margin + percentage fee leave nothing to cover cost. Prices are then null. */
   valid: boolean;
+  /** Exact solution of the margin formula, before rounding to a chargeable amount. */
+  rawUnitPrice: number | null;
+  /** Quoted unit price in whole cents. Revenue, fees and profit all derive from this. */
+  unitPriceCents: number | null;
+  /** Always unitPriceCents × quantity, so the quote line reconciles to the cent. */
+  orderTotalCents: number | null;
+  /** unitPriceCents / 100. */
   unitPrice: number | null;
   feesPerUnit: number | null;
   profitPerUnit: number | null;
@@ -284,6 +291,8 @@ export interface Quote {
   equivalentMarkupPct: number;
   /** Profit / landed cost. Null when the price is invalid or there is no cost. */
   actualMarkupPct: number | null;
+  /** Profit / quoted price after cent rounding. Null when there is no price. */
+  effectiveMarginPct: number | null;
 }
 
 export interface QuoteOptions {
@@ -317,6 +326,9 @@ export function computeQuote(inputs: PricingInputs, options: QuoteOptions = {}):
     return {
       ...base,
       valid: false,
+      rawUnitPrice: null,
+      unitPriceCents: null,
+      orderTotalCents: null,
       unitPrice: null,
       feesPerUnit: null,
       profitPerUnit: null,
@@ -324,6 +336,7 @@ export function computeQuote(inputs: PricingInputs, options: QuoteOptions = {}):
       orderProfit: null,
       orderFees: null,
       actualMarkupPct: null,
+      effectiveMarginPct: null,
     };
   }
 
@@ -331,6 +344,9 @@ export function computeQuote(inputs: PricingInputs, options: QuoteOptions = {}):
     return {
       ...base,
       valid: true,
+      rawUnitPrice: 0,
+      unitPriceCents: 0,
+      orderTotalCents: 0,
       unitPrice: 0,
       feesPerUnit: 0,
       profitPerUnit: 0,
@@ -338,26 +354,45 @@ export function computeQuote(inputs: PricingInputs, options: QuoteOptions = {}):
       orderProfit: 0,
       orderFees: 0,
       actualMarkupPct: null,
+      effectiveMarginPct: null,
     };
   }
 
-  const unitPrice = inputs.shippingPassThrough
+  const rawUnitPrice = inputs.shippingPassThrough
     ? (costs.baseExShipping + flatFeePerUnit + costs.shipping * (1 - m)) / denominator
     : (costs.baseExShipping + costs.shipping + flatFeePerUnit) / denominator;
-  const feesPerUnit = unitPrice * f + flatFeePerUnit;
-  const profitPerUnit = unitPrice - costs.landed - feesPerUnit;
+  const unitPriceCents = toCents(rawUnitPrice);
+  const orderTotalCents = unitPriceCents * quantity;
+  const unitPrice = unitPriceCents / 100;
+  const orderTotal = orderTotalCents / 100;
+
+  const orderFees = orderTotal * f + fees.flatPerOrder;
+  const orderProfit = orderTotal - costs.landed * quantity - orderFees;
+  const profitPerUnit = orderProfit / quantity;
 
   return {
     ...base,
     valid: true,
+    rawUnitPrice,
+    unitPriceCents,
+    orderTotalCents,
     unitPrice,
-    feesPerUnit,
+    feesPerUnit: orderFees / quantity,
     profitPerUnit,
-    orderTotal: unitPrice * quantity,
-    orderProfit: profitPerUnit * quantity,
-    orderFees: feesPerUnit * quantity,
+    orderTotal,
+    orderProfit,
+    orderFees,
     actualMarkupPct: (profitPerUnit / costs.landed) * 100,
+    effectiveMarginPct: unitPrice > 0 ? (profitPerUnit / unitPrice) * 100 : null,
   };
+}
+
+/**
+ * Round a dollar amount to the nearest whole cent. The 1e-6 snap absorbs binary float error
+ * (e.g. 1.005 * 100 = 100.49999…) so exact half-cents round up as written.
+ */
+export function toCents(dollars: number): number {
+  return Math.round(Number((dollars * 100).toFixed(6)));
 }
 
 export interface CostShare extends CostLine {

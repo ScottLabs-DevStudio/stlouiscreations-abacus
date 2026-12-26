@@ -27,6 +27,7 @@ export function QuoteSummary({ inputs, quote }: { inputs: PricingInputs; quote: 
         <p className="mt-1 text-sm text-muted">
           {wholePercent(quote.marginPct)} margin = {percent(quote.equivalentMarkupPct, 0)} equivalent markup
           {quote.actualMarkupPct !== null ? <> · {percent(quote.actualMarkupPct)} actual markup on landed cost</> : null}
+          {quote.effectiveMarginPct !== null ? <> · {percent(quote.effectiveMarginPct, 2)} effective margin at this price</> : null}
         </p>
       </div>
 

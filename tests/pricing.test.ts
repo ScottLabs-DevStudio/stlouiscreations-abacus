@@ -17,8 +17,11 @@ import {
   marginPresetQuotes,
   marginToMarkupPct,
   resolveFees,
+  toCents,
+  type FeePreset,
   type PricingInputs,
 } from "@/lib/pricing";
+import { money } from "@/lib/format";
 
 /** Every cost is zero, no fees, 50% margin: tests switch on only what they exercise. */
 function neutral(overrides: Partial<PricingInputs> = {}): PricingInputs {
@@ -176,9 +179,11 @@ describe("payment fee presets", () => {
     const quote = computeQuote(inputs);
     const flatPerUnit = 0.3 / 100;
     const price = expectedPrice({ base: 10, marginPct: 50, feePct: 2.9, flatPerUnit });
-    expect(quote.unitPrice).toBeCloseTo(price, 10);
-    expect(quote.feesPerUnit).toBeCloseTo(price * 0.029 + flatPerUnit, 10);
-    expect(quote.orderFees).toBeCloseTo(price * 100 * 0.029 + 0.3, 10);
+    const quoted = Math.round(price * 100) / 100;
+    expect(quote.rawUnitPrice).toBeCloseTo(price, 10);
+    expect(quote.unitPrice).toBe(quoted);
+    expect(quote.orderFees).toBeCloseTo(quoted * 100 * 0.029 + 0.3, 10);
+    expect(quote.feesPerUnit).toBeCloseTo(quoted * 0.029 + flatPerUnit, 10);
   });
 
   it("keeps the margin on price after fees for every preset", () => {
@@ -186,8 +191,11 @@ describe("payment fee presets", () => {
       const quote = computeQuote(
         neutral({ hardwarePerUnit: 5, feePreset, customFeePct: 4, customFeeFlatPerOrder: 1, orderQuantity: 3, marginPct: 60 }),
       );
-      expect(quote.profitPerUnit! / quote.unitPrice!).toBeCloseTo(0.6, 10);
+      const raw = quote.rawUnitPrice!;
+      const rawProfit = raw - quote.costs.landed - (raw * (quote.fees.pct / 100) + quote.fees.flatPerOrder / 3);
+      expect(rawProfit / raw).toBeCloseTo(0.6, 10);
       expect(quote.unitPrice! - quote.feesPerUnit! - quote.costs.landed).toBeCloseTo(quote.profitPerUnit!, 10);
+      expect(quote.effectiveMarginPct!).toBeCloseTo((quote.profitPerUnit! / quote.unitPrice!) * 100, 10);
     }
   });
 });
@@ -217,8 +225,9 @@ describe("per-order shipping and pass-through", () => {
   it("still applies percentage fees to passed-through shipping", () => {
     const quote = computeQuote({ ...inputs, feePreset: "custom", customFeePct: 5 });
     const price = expectedPrice({ base: 4, shipping: 2, marginPct: 60, feePct: 5 });
-    expect(quote.unitPrice).toBeCloseTo(price, 10);
-    expect(quote.feesPerUnit).toBeCloseTo(price * 0.05, 10);
+    expect(quote.rawUnitPrice).toBeCloseTo(price, 10);
+    expect(quote.unitPrice).toBe(Math.round(price * 100) / 100);
+    expect(quote.feesPerUnit).toBeCloseTo(quote.unitPrice! * 0.05, 10);
   });
 });
 
@@ -366,13 +375,15 @@ describe("margin presets and markup", () => {
     const presets = marginPresetQuotes(neutral({ hardwarePerUnit: 10, marginPct: 60 }));
     expect(presets.map((p) => p.marginPct)).toEqual([50, 60, 70]);
     expect(presets.map((p) => p.selected)).toEqual([false, true, false]);
-    expect(presets.map((p) => p.quote.unitPrice)).toEqual([20, 25, expect.closeTo(33.3333333, 6)]);
+    expect(presets.map((p) => p.quote.unitPrice)).toEqual([20, 25, 33.33]);
   });
 
   it("selects no preset for a custom margin", () => {
     const presets = marginPresetQuotes(neutral({ hardwarePerUnit: 10, marginPct: 55 }));
     expect(presets.every((p) => !p.selected)).toBe(true);
-    expect(computeQuote(neutral({ hardwarePerUnit: 10, marginPct: 55 })).unitPrice).toBeCloseTo(10 / 0.45, 10);
+    const quote = computeQuote(neutral({ hardwarePerUnit: 10, marginPct: 55 }));
+    expect(quote.rawUnitPrice).toBeCloseTo(10 / 0.45, 10);
+    expect(quote.unitPrice).toBe(22.22);
   });
 
   it("matches actual markup to equivalent markup when there are no fees or pass-through shipping", () => {
@@ -437,11 +448,10 @@ describe("bulk pricing tiers", () => {
       expect(tier.retail.costs.setupLabor).toBeCloseTo(30 / q, 10);
       expect(tier.retail.costs.shipping).toBeCloseTo(20 / q, 10);
       const base = 2 + 30 / q;
-      expect(tier.retail.unitPrice).toBeCloseTo(
-        expectedPrice({ base, shipping: 20 / q, marginPct: 60, feePct: 2.9, flatPerUnit: 0.3 / q }),
-        10,
-      );
-      expect(tier.retail.orderTotal).toBeCloseTo(tier.retail.unitPrice! * q, 10);
+      const price = expectedPrice({ base, shipping: 20 / q, marginPct: 60, feePct: 2.9, flatPerUnit: 0.3 / q });
+      expect(tier.retail.rawUnitPrice).toBeCloseTo(price, 10);
+      expect(tier.retail.unitPriceCents).toBe(Math.round(price * 100));
+      expect(tier.retail.orderTotalCents).toBe(tier.retail.unitPriceCents! * q);
     }
   });
 
@@ -525,10 +535,12 @@ describe("Load 3D example", () => {
     const base = 0.3 + 0.03 + 0.08 + 0.55 * rate + 0.25 + (2 / 60) * 25 + 0.25 + 0.3 + 0.75;
     const price = expectedPrice({ base, shipping: 0.48, marginPct: 60, feePct: 2.9, flatPerUnit: 0.3 / 25 });
     expect(quote.costs.baseExShipping).toBeCloseTo(base, 10);
-    expect(quote.unitPrice).toBeCloseTo(price, 10);
-    expect(quote.unitPrice).toBeCloseTo(8.2484, 3);
-    expect(quote.orderTotal).toBeCloseTo(price * 25, 10);
-    expect(quote.profitPerUnit).toBeCloseTo(0.6 * (price - 0.48), 10);
+    expect(quote.rawUnitPrice).toBeCloseTo(price, 10);
+    expect(quote.rawUnitPrice).toBeCloseTo(8.2484, 3);
+    expect(quote.unitPriceCents).toBe(825);
+    expect(quote.orderTotalCents).toBe(20625);
+    expect(quote.orderTotal).toBe(206.25);
+    expect(quote.orderProfit).toBeCloseTo(206.25 - quote.costs.landed * 25 - (206.25 * 0.029 + 0.3), 10);
   });
 });
 
@@ -555,8 +567,10 @@ describe("Load laser example", () => {
 
     const base = 7.5 + 0.3 + 0.104 * rate + 0.3 + 1 + 0.6 + 0.9 + 400 / 300;
     const price = expectedPrice({ base, shipping: 0.7, marginPct: 60, feePct: 2.9, flatPerUnit: 0.3 / 50 });
-    expect(quote.unitPrice).toBeCloseTo(price, 10);
-    expect(quote.orderTotal).toBeCloseTo(price * 50, 10);
+    expect(quote.rawUnitPrice).toBeCloseTo(price, 10);
+    expect(quote.unitPriceCents).toBe(3324);
+    expect(quote.orderTotalCents).toBe(166200);
+    expect(quote.orderTotal).toBe(1662);
   });
 });
 
@@ -627,5 +641,96 @@ describe("edge cases", () => {
     const quote = computeQuote(neutral({ runHours: 10, hardwarePerUnit: 1 }));
     expect(quote.costs.machine).toBe(0);
     expect(quote.unitPrice).toBeCloseTo(2, 10);
+  });
+});
+
+describe("cent rounding and quote reconciliation", () => {
+  const RECONCILE_QUANTITIES = [1, 3, 7, 15, 25, 50, 100, 250];
+  const FEE_PRESET_LIST: FeePreset[] = ["none", "stripe", "etsy", "custom"];
+  const scenarios = [EXAMPLE_3D, EXAMPLE_LASER].flatMap((example) =>
+    [true, false].flatMap((shippingPassThrough) =>
+      FEE_PRESET_LIST.map((feePreset) => ({
+        name: `${example.jobType} / pass-through ${shippingPassThrough ? "on" : "off"} / ${feePreset}`,
+        inputs: { ...example, shippingPassThrough, feePreset, customFeePct: 4.4, customFeeFlatPerOrder: 0.49 },
+      })),
+    ),
+  );
+
+  function dollarsToCents(display: string): number {
+    return Math.round(Number(display.replace(/[$,]/g, "")) * 100);
+  }
+
+  it("rounds to the nearest cent, half-cents up, despite float error", () => {
+    expect(toCents(33.2355)).toBe(3324);
+    expect(toCents(8.2484)).toBe(825);
+    expect(toCents(1.005)).toBe(101);
+    expect(toCents(0.125)).toBe(13);
+    expect(toCents(0.004)).toBe(0);
+    expect(toCents(0)).toBe(0);
+  });
+
+  it("reconciles the built-in examples as shown on screen", () => {
+    const laser = computeQuote(EXAMPLE_LASER);
+    expect(money(laser.unitPrice)).toBe("$33.24");
+    expect(money(laser.orderTotal)).toBe("$1,662.00");
+    const print = computeQuote(EXAMPLE_3D);
+    expect(money(print.unitPrice)).toBe("$8.25");
+    expect(money(print.orderTotal)).toBe("$206.25");
+  });
+
+  for (const { name, inputs } of scenarios) {
+    it(`qty × displayed unit price === displayed total: ${name}`, () => {
+      for (const quantity of RECONCILE_QUANTITIES) {
+        for (const marginPct of [inputs.marginPct, inputs.fundraiserMarginPct, inputs.wholesaleMarginPct, 57.3]) {
+          const quote = computeQuote(inputs, { quantity, marginPct });
+          const unitCents = dollarsToCents(money(quote.unitPrice));
+          const totalCents = dollarsToCents(money(quote.orderTotal));
+          expect(Number.isInteger(quote.unitPriceCents)).toBe(true);
+          expect(quote.orderTotalCents).toBe(quote.unitPriceCents! * quantity);
+          expect(unitCents).toBe(quote.unitPriceCents);
+          expect(unitCents * quantity).toBe(totalCents);
+        }
+      }
+    });
+
+    it(`profit and margin follow the cent-rounded revenue: ${name}`, () => {
+      for (const quantity of RECONCILE_QUANTITIES) {
+        const quote = computeQuote(inputs, { quantity });
+        const revenue = quote.orderTotalCents! / 100;
+        const fees = revenue * (quote.fees.pct / 100) + quote.fees.flatPerOrder;
+        expect(Math.abs(quote.unitPrice! - quote.rawUnitPrice!)).toBeLessThanOrEqual(0.005 + 1e-12);
+        expect(quote.orderFees).toBeCloseTo(fees, 10);
+        expect(quote.orderProfit).toBeCloseTo(revenue - quote.costs.landed * quantity - fees, 10);
+        expect(quote.profitPerUnit! * quantity).toBeCloseTo(quote.orderProfit!, 10);
+        expect(quote.effectiveMarginPct).toBeCloseTo((quote.orderProfit! / revenue) * 100, 10);
+      }
+    });
+
+    it(`bulk tiers reconcile for retail, fundraiser and wholesale: ${name}`, () => {
+      for (const tier of bulkTiers(inputs)) {
+        for (const quote of [tier.retail, tier.fundraiser, tier.wholesale]) {
+          expect(quote.orderTotalCents).toBe(quote.unitPriceCents! * tier.quantity);
+          expect(dollarsToCents(money(quote.unitPrice)) * tier.quantity).toBe(dollarsToCents(money(quote.orderTotal)));
+        }
+      }
+    });
+  }
+
+  it("reports exact effective margin next to the target", () => {
+    const quote = computeQuote(neutral({ hardwarePerUnit: 10, marginPct: 55 }));
+    expect(quote.unitPrice).toBe(22.22);
+    expect(quote.effectiveMarginPct).toBeCloseTo((12.22 / 22.22) * 100, 10);
+  });
+
+  it("leaves cent fields null on an invalid quote and zero on an empty one", () => {
+    const invalid = computeQuote(neutral({ hardwarePerUnit: 10, marginPct: 95, feePreset: "etsy" }));
+    expect([invalid.rawUnitPrice, invalid.unitPriceCents, invalid.orderTotalCents, invalid.effectiveMarginPct]).toEqual([
+      null,
+      null,
+      null,
+      null,
+    ]);
+    const empty = computeQuote(clearInputs(EXAMPLE_3D));
+    expect([empty.unitPriceCents, empty.orderTotalCents]).toEqual([0, 0]);
   });
 });

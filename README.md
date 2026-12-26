@@ -43,6 +43,8 @@ All formulas live in [`lib/pricing.ts`](lib/pricing.ts) as pure functions. In th
 - Shipping passed through: `(base + F + shipping × (1 − m)) / (1 − m − f)`. Margin is earned on the price minus shipping, and shipping still pays its share of the percentage fee.
 - Shipping inside the margin: `(base + shipping + F) / (1 − m − f)`
 
+The quoted unit price is that result rounded to the nearest cent. The order total is exactly `unit price in cents × q`, so a quote line always adds up. Fees, profit and the effective margin are all computed from that rounded revenue, so they stay within half a cent per unit of the target.
+
 Margin is clamped to 1–95%. If `m + f` reaches 100%, the price is shown as unavailable. A job with no costs is priced at $0, with no fees.
 
 **Markup**: equivalent markup is `m / (1 − m)`, so a 60% margin is a 150% markup. Actual markup is `profit / landed cost`, which comes out lower once fees and pass-through shipping apply.

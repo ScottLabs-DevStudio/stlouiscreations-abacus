@@ -150,7 +150,7 @@ export function QuoteSheet({
           <section className="mt-5 grid grid-cols-2 gap-x-8 gap-y-1 text-xs">
             <p>
               Margin {wholePercent(quote.marginPct)} · equivalent markup {percent(quote.equivalentMarkupPct, 0)} · actual
-              markup {percent(quote.actualMarkupPct)}
+              markup {percent(quote.actualMarkupPct)} · effective margin {percent(quote.effectiveMarginPct, 2)}
             </p>
             <p>Payment fees: {quote.fees.label}</p>
             <p>
